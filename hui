@@ -1,0 +1,256 @@
+import base64
+import xml.etree.ElementTree as ET
+import csv
+
+import lang
+from flask import Flask, request, jsonify, send_file
+import matplotlib
+
+
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from collections import defaultdict
+import os
+from io import StringIO, BytesIO
+
+app = Flask(os.name)
+
+# Глобальные переменные
+results_data = []
+tasks = []
+language_stats = {}
+
+
+def parse_xml():
+    """Парсим XML и готовим данные"""
+    global results_data, tasks, language_stats
+
+    try:
+        tree = ET.parse('log.xml')
+        root = tree.getroot()
+
+        # 1. Собираем задачи
+        tasks = []
+        for problem in root.findall('.//problem'):
+            title = problem.get('title')
+            if title: tasks.append(title)
+        tasks.sort()
+
+        # 2. Собираем участников и решения
+        users = {}
+        scores = defaultdict(lambda: defaultdict(float))
+        language_users = defaultdict(set)  # язык -> set(user_ids)
+
+        for user in root.findall('.//user'):
+            uid = user.get('id')
+            name_parts = user.get('displayedName', '').split(',')
+            if len(name_parts) >= 3:
+                users[uid] = {
+                    'name': name_parts[0].strip(),
+                    'class': name_parts[1].strip(),
+                    'city': name_parts[2].strip()
+                }
+
+        # Обрабатываем все отправки
+        for submit in root.findall('.//submit'):
+            uid = submit.get('userId')
+            problem = submit.get('problemTitle')
+            lang = submit.get('languageId', '')
+
+            # Статистика по языкам
+            if uid and lang:
+                language_users[lang].add(uid)
+
+            # Баллы
+            try:
+                score = float(submit.get('score', 0))
+            except:
+                score = 0
+
+            if score > scores[uid][problem]:
+                scores[uid][problem] = score
+
+        # 3. Готовим результаты
+        results = []
+        for uid, info in users.items():
+            if uid not in scores:
+                continue
+
+            task_scores = [scores[uid].get(t, 0) for t in tasks]
+            total = sum(task_scores)
+
+            results.append({
+                **info,
+                'scores': task_scores,
+                'total': total
+            })
+
+        # Сортировка и места
+        results.sort(key=lambda x: x['total'], reverse=True)
+
+        place = 1
+        idx = 0
+        while idx < len(results):
+            same = 1
+            current_total = results[idx]['total']
+
+            while idx + same < len(results) and results[idx + same]['total'] == current_total:
+                same += 1
+
+            for j in range(same):
+                results[idx + j]['place'] = place
+
+            idx += same
+            place += same
+
+        results_data = results
+
+        # 4. Статистика языков (группируем)
+        lang_groups = defaultdict(set)
+        for lang, users_set in language_users.items():
+            # Группируем компиляторы
+            if 'pascal' in lang.lower() or 'delphi' in lang.lower():
+                key = 'Pascal'
+            elif 'python' in lang.lower():
+                key = 'Python'
+            elif 'cpp' in lang.lower() or 'c++' in lang.lower():
+                key = 'C++'
+            elif 'java' in lang.lower() or 'jdk' in lang.lower():
+                key = 'Java'
+            elif 'c#' in lang.lower() or 'dotnet' in lang.lower():
+                key = 'C#'
+            elif 'go' in lang.lower():
+                key = 'Go'
+            elif 'rust' in lang.lower():
+                key = 'Rust'
+            elif 'haskell' in lang.lower():
+                key = 'Haskell'
+
+else:
+key = lang
+
+lang_groups[key].update(users_set)
+
+language_stats = {lang: len(users) for lang, users in lang_groups.items()}
+
+print(f"Готово! Участников: {len(results)}, Языков: {len(language_stats)}")
+
+except Exception as e:
+print(f"Ошибка: {e}")
+
+# Парсим при старте
+parse_xml()
+
+
+# Роуты Flask
+@app.route('/')
+def index():
+    return '''
+    <h1>Олимпиада - Результаты</h1>
+    <p><a href="/results">Таблица результатов</a></p>
+    <p><a href="/languages">Диаграмма языков</a></p>
+    <p><a href="/download">Скачать CSV</a></p>
+    '''
+
+
+@app.route('/results')
+def show_results():
+    """Таблица результатов"""
+    if not results_data:
+        return "Нет данных"
+
+    # Простая HTML таблица
+    html = '''
+    <style>table {border-collapse: collapse;} td, th {border: 1px solid #ccc; padding: 5px;}</style>
+    <h2>Результаты</h2>
+    <table>
+        <tr><th>Место</th><th>Участник</th><th>Класс</th><th>Город</th>'''
+
+    for task in tasks:
+        html += f'<th>{task}</th>'
+
+    html += '<th>Итого</th></tr>'
+
+    for row in results_data[:50]:  # Покажем первые 50
+        html += f'<tr><td>{row["place"]}</td><td>{row["name"]}</td><td>{row["class"]}</td><td>{row["city"]}</td>'
+        for score in row['scores']:
+            html += f'<td>{score}</td>'
+        html += f'<td><b>{row["total"]}</b></td></tr>'
+
+    html += '</table>'
+    return html
+
+
+@app.route('/languages')
+def languages_chart():
+    """Диаграмма языков"""
+    if not language_stats:
+        return "Нет данных"
+
+    # Создаем диаграмму
+    plt.figure(figsize=(8, 5))
+    langs = list(language_stats.keys())
+    counts = list(language_stats.values())
+
+    bars = plt.bar(langs, counts, color='skyblue')
+    plt.title('Языки программирования')
+    plt.xticks(rotation=45)
+
+    # Добавляем числа
+    for bar, count in zip(bars, counts):
+        plt.text(bar.get_x() + bar.get_width() / 2, bar.get_height(),
+                 str(count), ha='center', va='bottom')
+
+    # Сохраняем в буфер
+    buf = BytesIO()
+    plt.savefig(buf, format='png', bbox_inches='tight')
+    plt.close()
+    buf.seek(0)
+
+    return f'''
+    <h2>Языки программирования</h2>
+    <img src="data:image/png;base64,{base64.b64encode(buf.read()).decode()}" />
+    <br>
+    <small>Всего языков: {len(langs)}</small>
+    '''
+
+
+@app.route('/download')
+def download_csv():
+    """Скачать CSV"""
+    if not results_data:
+        return "Нет данных"
+
+    # Создаем CSV в памяти
+    output = StringIO()
+    writer = csv.writer(output, delimiter=';')
+
+    # Заголовок
+    header = ['Место', 'Участник', 'Класс', 'Город'] + tasks + ['Итого']
+    writer.writerow(header)
+
+    # Данные
+    for row in results_data:
+        scores_formatted = [f"{s:.1f}" if s != int(s) else str(int(s)) for s in row['scores']]
+        total_formatted = f"{row['total']:.1f}" if row['total'] != int(row['total']) else str(int(row['total']))
+
+        writer.writerow([
+                            row['place'],
+                            row['name'],
+                            row['class'],
+                            row['city']
+                        ] + scores_formatted + [total_formatted])
+
+    output.seek(0)
+
+    # Отправляем файл
+    return send_file(
+        BytesIO(output.getvalue().encode()),
+        mimetype='text/csv',
+        as_attachment=True,
+        download_name='results.csv'
+    )
+
+
+if name == 'main':
+    app.run(debug=True, port=5000)
