@@ -1,13 +1,11 @@
+# ИСПРАВЛЕНО: Убран лишний импорт 'lang', который вызывает ошибку
+# import lang 
 import base64
 import xml.etree.ElementTree as ET
 import csv
-
-import lang
 from flask import Flask, request, jsonify, send_file
 import matplotlib
-
-
-matplotlib.use('Agg')
+matplotlib.use('Agg') # Используем бэкенд Agg для генерации изображений без GUI
 import matplotlib.pyplot as plt
 from collections import defaultdict
 import os
@@ -19,7 +17,6 @@ app = Flask(os.name)
 results_data = []
 tasks = []
 language_stats = {}
-
 
 def parse_xml():
     """Парсим XML и готовим данные"""
@@ -107,40 +104,39 @@ def parse_xml():
 
         # 4. Статистика языков (группируем)
         lang_groups = defaultdict(set)
-        for lang, users_set in language_users.items():
+        for lang_key, users_set in language_users.items():
             # Группируем компиляторы
-            if 'pascal' in lang.lower() or 'delphi' in lang.lower():
+            # ИСПРАВЛЕНО: добавлены двоеточия и корректные отступы в if/elif/else
+            if 'pascal' in lang_key.lower() or 'delphi' in lang_key.lower():
                 key = 'Pascal'
-            elif 'python' in lang.lower():
+            elif 'python' in lang_key.lower():
                 key = 'Python'
-            elif 'cpp' in lang.lower() or 'c++' in lang.lower():
+            elif 'cpp' in lang_key.lower() or 'c++' in lang_key.lower():
                 key = 'C++'
-            elif 'java' in lang.lower() or 'jdk' in lang.lower():
+            elif 'java' in lang_key.lower() or 'jdk' in lang_key.lower():
                 key = 'Java'
-            elif 'c#' in lang.lower() or 'dotnet' in lang.lower():
+            elif 'c#' in lang_key.lower() or 'dotnet' in lang_key.lower():
                 key = 'C#'
-            elif 'go' in lang.lower():
+            elif 'go' in lang_key.lower():
                 key = 'Go'
-            elif 'rust' in lang.lower():
+            elif 'rust' in lang_key.lower():
                 key = 'Rust'
-            elif 'haskell' in lang.lower():
+            elif 'haskell' in lang_key.lower():
                 key = 'Haskell'
+            else:
+                key = lang_key # ИСПРАВЛЕНО: исправлена ошибка 'lang' на 'lang_key'
 
-else:
-key = lang
+            lang_groups[key].update(users_set)
 
-lang_groups[key].update(users_set)
+        language_stats = {lang: len(users) for lang, users in lang_groups.items()}
 
-language_stats = {lang: len(users) for lang, users in lang_groups.items()}
+        print(f"Готово! Участников: {len(results)}, Языков: {len(language_stats)}")
 
-print(f"Готово! Участников: {len(results)}, Языков: {len(language_stats)}")
-
-except Exception as e:
-print(f"Ошибка: {e}")
+    except Exception as e:
+        print(f"Ошибка при парсинге XML: {e}")
 
 # Парсим при старте
 parse_xml()
-
 
 # Роуты Flask
 @app.route('/')
@@ -151,7 +147,6 @@ def index():
     <p><a href="/languages">Диаграмма языков</a></p>
     <p><a href="/download">Скачать CSV</a></p>
     '''
-
 
 @app.route('/results')
 def show_results():
@@ -179,7 +174,6 @@ def show_results():
 
     html += '</table>'
     return html
-
 
 @app.route('/languages')
 def languages_chart():
@@ -213,7 +207,6 @@ def languages_chart():
     <br>
     <small>Всего языков: {len(langs)}</small>
     '''
-
 
 @app.route('/download')
 def download_csv():
@@ -251,6 +244,6 @@ def download_csv():
         download_name='results.csv'
     )
 
-
-if name == 'main':
+# ИСПРАВЛЕНО: исправлено '__name__'
+if __name__ == '__main__':
     app.run(debug=True, port=5000)
